@@ -50,6 +50,10 @@ const state = {
   ytdlpPollTimer: null,
   ytdlpAvailable: false,
   appUpdateState: "idle", // idle | available | restart
+  sepClockTimer: null,
+  sepClockBaseMs: 0,
+  sepClockBaseElapsed: 0,
+  sepClockSongId: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -84,6 +88,222 @@ function getSelectedSong() {
   return state.songs.find((s) => s.id === state.selectedSongId) || null;
 }
 
+function formatElapsed(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}m ${String(rem).padStart(2, "0")}s`;
+}
+
+function formatEta(seconds) {
+  if (seconds === null || seconds === undefined || !Number.isFinite(Number(seconds))) return "";
+  const s = Math.max(0, Math.ceil(Number(seconds)));
+  if (s <= 0) return "quasi llest";
+  if (s < 60) return `~${s}s restants`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `~${m}m ${String(rem).padStart(2, "0")}s restants`;
+}
+
+const SEP_STEPS = [
+  { id: "loading_model", label: "Model" },
+  { id: "decoding", label: "Àudio" },
+  { id: "separating", label: "IA" },
+  { id: "encoding", label: "MP3" },
+];
+
+function sepStepIndex(stage) {
+  switch (stage) {
+    case "loading_model":
+      return 0;
+    case "decoding":
+      return 1;
+    case "separating":
+      return 2;
+    case "encoding":
+      return 3;
+    case "ready":
+      return 4;
+    default:
+      return -1;
+  }
+}
+
+function buildSepStepsHtml(song) {
+  const activeIdx = sepStepIndex(song.stage);
+  const hasChunks = song.chunks_total > 0 && song.stage === "separating";
+  return SEP_STEPS.map((step, idx) => {
+    let cls = "pending";
+    if (activeIdx > idx) cls = "done";
+    else if (activeIdx === idx) cls = "active";
+    const extra = hasChunks && step.id === "separating" ? ` (${song.chunks_done || 0}/${song.chunks_total})` : "";
+    const marker = cls === "done" ? "✓" : "";
+    return `<div class="sep-step ${cls}" data-step-id="${step.id}">
+      <span class="sep-step-dot">${marker}</span>
+      <span class="sep-step-text">${step.label}${extra}</span>
+    </div>`;
+  }).join("");
+}
+
+function formatSepTimers(song) {
+  let elapsed = Number(song.elapsed_seconds) || 0;
+  if (state.sepClockSongId === song.id && state.sepClockBaseMs > 0) {
+    elapsed = state.sepClockBaseElapsed + (Date.now() - state.sepClockBaseMs) / 1000;
+  }
+  const parts = [];
+  if (elapsed >= 0.5) parts.push(formatElapsed(elapsed));
+  const etaStr = song.status === "processing" ? formatEta(song.eta_seconds) : "";
+  if (etaStr) parts.push(etaStr);
+  return parts.join(" · ");
+}
+
+function buildProgressCardHtml(song) {
+  const pct = Math.max(2, Math.min(100, Math.round(Number(song.progress) || 0)));
+  const isQueued = song.status === "queued";
+  const devLabel = song.device_label || state.health?.device_label || "Local";
+  const title = isQueued ? "A la cua de separació…" : "Separant la veu en local…";
+  const label = song.stage_label || (isQueued ? "Esperant el torn…" : "Processant la pista…");
+  const timers = formatSepTimers(song);
+  return `
+    <div class="stage-notice sep-progress-card" id="sepProgressCard" data-song-id="${escapeHtml(song.id)}">
+      <div class="sep-head">
+        <div class="sep-head-left">
+          <h2 id="sepCardTitle">${escapeHtml(title)}</h2>
+          <span class="sep-chip" id="sepCardDevice">${escapeHtml(devLabel)}</span>
+        </div>
+        <span class="sep-pct mono" id="sepCardPct">${pct}%</span>
+      </div>
+      <div class="progress-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" id="sepCardMeter">
+        <div class="progress-meter-fill ${isQueued ? "" : "active"}" id="sepCardFill" style="width:${pct}%"></div>
+      </div>
+      <div class="sep-steps" id="sepCardSteps">${buildSepStepsHtml(song)}</div>
+      <div class="sep-foot">
+        <div class="sep-foot-meta">
+          <span class="sep-stage-label" id="sepCardLabel">${escapeHtml(label)}</span>
+          <span class="sep-timers mono" id="sepCardTimers">${escapeHtml(timers)}</span>
+        </div>
+        <button type="button" class="sep-cancel-btn" id="sepCancelBtn">Cancel·lar</button>
+      </div>
+    </div>`;
+}
+
+function syncSepClock(song) {
+  if (song && (song.status === "processing" || song.status === "queued")) {
+    state.sepClockSongId = song.id;
+    state.sepClockBaseElapsed = Number(song.elapsed_seconds) || 0;
+    state.sepClockBaseMs = Date.now();
+    if (!state.sepClockTimer) {
+      state.sepClockTimer = setInterval(() => {
+        const current = getSelectedSong();
+        if (!current || (current.status !== "processing" && current.status !== "queued")) {
+          stopSepClock();
+          return;
+        }
+        const timersEl = $("sepCardTimers");
+        if (timersEl) timersEl.textContent = formatSepTimers(current);
+      }, 1000);
+    }
+  } else {
+    stopSepClock();
+  }
+}
+
+function stopSepClock() {
+  if (state.sepClockTimer) {
+    clearInterval(state.sepClockTimer);
+    state.sepClockTimer = null;
+  }
+  state.sepClockSongId = null;
+  state.sepClockBaseMs = 0;
+  state.sepClockBaseElapsed = 0;
+}
+
+function updateStageProgressCard(song) {
+  const card = $("sepProgressCard");
+  if (!card || card.dataset.songId !== song.id) return false;
+  const pct = Math.max(2, Math.min(100, Math.round(Number(song.progress) || 0)));
+  const isQueued = song.status === "queued";
+  const devLabel = song.device_label || state.health?.device_label || "Local";
+
+  const titleEl = $("sepCardTitle");
+  if (titleEl) titleEl.textContent = isQueued ? "A la cua de separació…" : "Separant la veu en local…";
+
+  const devEl = $("sepCardDevice");
+  if (devEl) devEl.textContent = devLabel;
+
+  const pctEl = $("sepCardPct");
+  if (pctEl) pctEl.textContent = `${pct}%`;
+
+  const meterEl = $("sepCardMeter");
+  if (meterEl) meterEl.setAttribute("aria-valuenow", String(pct));
+
+  const fillEl = $("sepCardFill");
+  if (fillEl) {
+    fillEl.style.width = `${pct}%`;
+    fillEl.classList.toggle("active", !isQueued);
+  }
+
+  const stepsEl = $("sepCardSteps");
+  if (stepsEl) stepsEl.innerHTML = buildSepStepsHtml(song);
+
+  const labelEl = $("sepCardLabel");
+  if (labelEl) labelEl.textContent = song.stage_label || (isQueued ? "Esperant el torn…" : "Processant la pista…");
+
+  syncSepClock(song);
+  const timersEl = $("sepCardTimers");
+  if (timersEl) timersEl.textContent = formatSepTimers(song);
+
+  const statusGroup = $("stageStatusGroup");
+  if (statusGroup) {
+    const st = statusMeta(song);
+    statusGroup.innerHTML = `<span class="stage-badge"><span class="status-dot ${st.dot}"></span>${escapeHtml(st.label)}</span>`;
+  }
+  return true;
+}
+
+function updateSongRowProgress(song) {
+  const list = $("songList");
+  if (!list) return false;
+  const row = list.querySelector(`.song-row[data-song-id="${CSS.escape(song.id)}"]`);
+  if (!row) return false;
+  const st = statusMeta(song);
+  const sub = row.querySelector(".song-sub");
+  if (sub) {
+    sub.innerHTML = `<span class="status-dot ${st.dot}"></span><span>${escapeHtml(st.label)}</span>`;
+  }
+  const bar = row.querySelector(".song-row-progress-bar");
+  if (bar) {
+    bar.style.width = `${Math.max(4, Math.min(100, Math.round(Number(song.progress) || 0)))}%`;
+    return true;
+  }
+  return false;
+}
+
+async function handleCancelSeparation(songId) {
+  const btn = $("sepCancelBtn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Cancel·lant…";
+  }
+  try {
+    const res = await api.cancelSeparation(songId);
+    if (res.song) {
+      upsertLocalSong(res.song);
+      stopSepClock();
+      renderSongList();
+      if (state.selectedSongId === songId) renderStage();
+    }
+    showToast("Separació cancel·lada.", "info");
+  } catch (err) {
+    showToast(err.message, "error");
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Cancel·lar";
+    }
+  }
+}
+
 function statusMeta(song) {
   if (song.is_demo) return { dot: "ready", label: "Prova sintètica" };
   switch (song.status) {
@@ -91,8 +311,11 @@ function statusMeta(song) {
       return { dot: "ready", label: "Karaoke llest" };
     case "queued":
       return { dot: "queued", label: "A la cua…" };
-    case "processing":
-      return { dot: "processing", label: song.stage_label || `Processant ${song.progress || 0}%` };
+    case "processing": {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(song.progress) || 0)));
+      const eta = song.eta_seconds > 0 ? ` · ~${song.eta_seconds < 60 ? `${song.eta_seconds}s` : `${Math.floor(song.eta_seconds / 60)}m`}` : "";
+      return { dot: "processing", label: `Separant · ${pct}%${eta}` };
+    }
     case "error":
       return { dot: "error", label: "Error" };
     case "pending_audio":
@@ -466,18 +689,25 @@ async function handleUniversalSearch(e) {
 /* ---------- Model Quality Selector ---------- */
 function renderModelSelector() {
   const wrap = $("modelSelector");
+  const hintEl = $("modelHint");
   const models = state.health?.models || [
-    { id: "fast", label: "Ràpid · MDX-Net HQ", description: "Separació neta en pocs segons." },
-    { id: "studio", label: "Estudi · BS-RoFormer", description: "Qualitat màxima de karaoke." },
+    { id: "fast", label: "Ràpid · MDX-Net HQ", ram_hint: "8 GB+ RAM", description: "Separació neta en pocs segons. Funciona bé des de 8 GB de RAM." },
+    { id: "studio", label: "Estudi · BS-RoFormer", ram_hint: "16 GB+ RAM", description: "Qualitat màxima de karaoke. Recomanat amb 16 GB+ de RAM." },
   ];
   wrap.innerHTML = models
     .map(
       (m) => `
-      <button type="button" class="model-pill ${state.selectedModel === m.id ? "selected" : ""}" data-model="${escapeHtml(m.id)}" title="${escapeHtml(m.description || "")}">
-        ${escapeHtml(m.label)}
+      <button type="button" class="model-pill ${state.selectedModel === m.id ? "selected" : ""}" data-model="${escapeHtml(m.id)}" aria-pressed="${state.selectedModel === m.id ? "true" : "false"}" title="${escapeHtml(m.description || "")}">
+        <span class="model-pill-label">${escapeHtml(m.label)}</span>
+        ${m.ram_hint ? `<span class="model-pill-ram">${escapeHtml(m.ram_hint)}</span>` : ""}
       </button>`
     )
     .join("");
+
+  if (hintEl) {
+    const active = models.find((m) => m.id === state.selectedModel) || models[0];
+    hintEl.textContent = active?.description || "";
+  }
 
   wrap.querySelectorAll(".model-pill").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -531,13 +761,10 @@ function renderStage() {
         </button>
       </div>`;
   } else if (song.status === "queued" || song.status === "processing") {
-    noticeHtml = `
-      <div class="stage-notice">
-        <h2>Separant la veu en local…</h2>
-        <p>${escapeHtml(song.stage_label || "Processant la pista…")} (${song.progress || 10}%)</p>
-        <div class="progress-meter"><div class="progress-meter-fill" style="width:${Math.max(8, song.progress || 10)}%"></div></div>
-      </div>`;
+    syncSepClock(song);
+    noticeHtml = buildProgressCardHtml(song);
   } else if (song.status === "error") {
+    stopSepClock();
     noticeHtml = `
       <div class="stage-notice">
         <h2>No s'ha pogut separar aquesta cançó</h2>
@@ -602,6 +829,7 @@ function renderStage() {
 
   $("stageRetryBtn")?.addEventListener("click", () => triggerSeparate(song.id));
   $("stageStartSepBtn")?.addEventListener("click", () => triggerSeparate(song.id));
+  $("sepCancelBtn")?.addEventListener("click", () => handleCancelSeparation(song.id));
   $("openSyncFromStageBtn")?.addEventListener("click", () => openDrawer("sync"));
   $("emptyFetchLyricsBtn")?.addEventListener("click", () => fetchLyricsForSong(song.id));
   $("emptyEditLyricsBtn")?.addEventListener("click", () => openDrawer("edit"));
@@ -1537,38 +1765,67 @@ function scheduleYtdlpPolling() {
 
 /* ---------- SSE Updates ---------- */
 function subscribeLiveUpdates() {
-  api.subscribeEvents(async (ev) => {
-    if (ev.type === "song_updated" || ev.type === "song_created") {
-      const s = ev.song;
-      if (!s) return;
-      const prev = state.songs.find((x) => x.id === s.id);
-      const justBecameReady = prev?.status !== "ready" && s.status === "ready";
-      upsertLocalSong(s);
-      renderSongList();
-      if (s.id === state.selectedSongId) {
-        if (s.lyrics_synced && s.lyrics_synced !== prev?.lyrics_synced) {
-          state.parsedLyrics = parseLrc(s.lyrics_synced);
-          if (document.activeElement !== $("lrcTextarea")) {
-            $("lrcTextarea").value = s.lyrics_synced;
-          }
-          state.lastActiveLine = -1;
+  api.subscribeEvents(
+    async (ev) => {
+      if (ev.type === "song_updated" || ev.type === "song_created") {
+        const s = ev.song;
+        if (!s) return;
+        const prev = state.songs.find((x) => x.id === s.id);
+        const justBecameReady = prev?.status !== "ready" && s.status === "ready";
+        const statusChanged = prev?.status !== s.status;
+        const isActiveJob = s.status === "queued" || s.status === "processing";
+        upsertLocalSong(s);
+
+        if (!statusChanged && isActiveJob && updateSongRowProgress(s)) {
+          // Updated sidebar row progress bar in place without full re-render
+        } else {
+          renderSongList();
         }
-        applyAlbumPalette(s);
-        renderSwatches();
+
+        if (s.id === state.selectedSongId) {
+          const lyricsChanged = Boolean(s.lyrics_synced && s.lyrics_synced !== prev?.lyrics_synced);
+          if (lyricsChanged) {
+            state.parsedLyrics = parseLrc(s.lyrics_synced);
+            if (document.activeElement !== $("lrcTextarea")) {
+              $("lrcTextarea").value = s.lyrics_synced;
+            }
+            state.lastActiveLine = -1;
+          }
+
+          if (!statusChanged && isActiveJob && !lyricsChanged && updateStageProgressCard(s)) {
+            return;
+          }
+
+          if (!isActiveJob) stopSepClock();
+          applyAlbumPalette(s);
+          renderSwatches();
+          renderStage();
+          renderDock();
+          if (justBecameReady) {
+            await loadSelectedSongAudio(false);
+            showToast(`"${s.title}" llesta per cantar!`, "success");
+          }
+        } else if (justBecameReady) {
+          showToast(`Karaoke llest: "${s.title}"`, "success");
+        }
+      } else if (ev.type === "song_deleted") {
+        state.songs = state.songs.filter((s) => s.id !== ev.song_id);
+        if (state.selectedSongId === ev.song_id) stopSepClock();
+        renderSongList();
+      }
+    },
+    async () => {
+      try {
+        const data = await api.listSongs();
+        state.songs = data.songs || [];
+        renderSongList();
         renderStage();
         renderDock();
-        if (justBecameReady) {
-          await loadSelectedSongAudio(false);
-          showToast(`"${s.title}" llesta per cantar!`, "success");
-        }
-      } else if (justBecameReady) {
-        showToast(`Karaoke llest: "${s.title}"`, "success");
+      } catch {
+        // silent reconnect retry
       }
-    } else if (ev.type === "song_deleted") {
-      state.songs = state.songs.filter((s) => s.id !== ev.song_id);
-      renderSongList();
     }
-  });
+  );
 }
 
 /* ---------- Bootstrap ---------- */
@@ -1582,13 +1839,18 @@ async function init() {
     state.health = health;
     state.songs = songsData.songs || [];
 
+    const devLabel = health.device_label || (health.mps ? "Apple Silicon GPU" : "CPU");
     const engLabel =
       health.engine === "audio-separator"
-        ? `IA local · ${health.mps ? "Apple M2" : "CPU"}`
+        ? `IA · ${devLabel}`
         : health.engine === "demucs"
           ? `Demucs · ${health.mps ? "MPS" : "CPU"}`
           : "Motor IA no detectat";
     $("engineStatusText").textContent = engLabel;
+    const dropNote = $("dropzoneNote");
+    if (dropNote && health.chip) {
+      dropNote.textContent = `Processament 100% local · ${health.device_label || health.chip}`;
+    }
     if (health.version) {
       $("appVersionText").textContent = `v${health.version}`;
     }

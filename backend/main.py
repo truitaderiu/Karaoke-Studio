@@ -99,6 +99,10 @@ def _serialize_song(song: dict[str, Any]) -> dict[str, Any]:
     cover_path = COVERS_DIR / cover if cover and (COVERS_DIR / cover).exists() else None
     out["cover_url"] = f"/covers/{cover}" if cover_path else None
     sid = out["id"]
+    if out.get("status") in {"queued", "processing"} and "sep_manager" in globals():
+        live = sep_manager.get_live_progress(sid)
+        if live:
+            out.update(live)
     out["has_instrumental"] = bool((STEMS_DIR / sid / "instrumental.mp3").exists())
     out["has_vocals"] = bool((STEMS_DIR / sid / "vocals.mp3").exists())
     out["has_original"] = bool(out.get("original_file") and (UPLOADS_DIR / out["original_file"]).exists())
@@ -165,6 +169,8 @@ async def health() -> dict[str, Any]:
         "repo_url": GITHUB_REPO_URL,
         "engine": ENGINE_INFO["engine"],
         "mps": ENGINE_INFO["mps"],
+        "chip": ENGINE_INFO.get("chip", ""),
+        "device_label": ENGINE_INFO.get("device_label", "CPU"),
         "ffmpeg": ffmpeg_available(),
         "rubberband": has_rubberband(),
         "models": get_available_models(),
@@ -785,6 +791,34 @@ async def start_separation(song_id: str, body: SeparateRequest = SeparateRequest
     return {"song": _serialize_song(updated)}
 
 
+@app.post("/api/songs/{song_id}/cancel")
+async def cancel_separation(song_id: str) -> dict[str, Any]:
+    song = store.get_song(song_id)
+    if not song:
+        raise HTTPException(status_code=404, detail="No s'ha trobat la cançó.")
+    sep_manager.mark_cancelled(song_id)
+    sep_manager.clear_live_progress(song_id)
+    updated = song
+    if song.get("status") in {"queued", "processing"}:
+        res = store.update_song(
+            song_id,
+            {
+                "status": "uploaded",
+                "progress": 0,
+                "stage": "idle",
+                "stage_label": "Separació cancel·lada",
+                "eta_seconds": None,
+                "chunks_done": 0,
+                "chunks_total": 0,
+                "error": None,
+            },
+        )
+        if res:
+            updated = res
+            sep_manager.emit_song_update(updated)
+    return {"cancelled": True, "song": _serialize_song(updated)}
+
+
 # ---------------------------------------------------------------------------
 # Audio streaming, pitch shift & export
 # ---------------------------------------------------------------------------
@@ -939,6 +973,7 @@ async def delete_song(song_id: str) -> dict[str, Any]:
     if not song:
         raise HTTPException(status_code=404, detail="No s'ha trobat la cançó.")
     sep_manager.mark_cancelled(song_id)
+    sep_manager.clear_live_progress(song_id)
     store.delete_song(song_id)
     cleanup_song_files(song_id, song.get("original_file"), song.get("cover_filename"))
     sep_manager._emit_sync({"type": "song_deleted", "song_id": song_id})

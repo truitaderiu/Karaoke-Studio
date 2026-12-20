@@ -22,10 +22,34 @@ if str(BASE_DIR) not in sys.path:
 
 LOG_FILE = Path.home() / "Library" / "Logs" / "KaraokeStudio.log"
 LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+
+
+def _ensure_safe_stdio() -> None:
+    """Redirect detached/broken stdout/stderr to the log file so PTY teardown never triggers Errno 5."""
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        broken = stream is None
+        if not broken:
+            try:
+                stream.write("")
+                stream.flush()
+            except OSError:
+                broken = True
+        if broken:
+            try:
+                setattr(sys, name, open(LOG_FILE, "a", encoding="utf-8", buffering=1))
+            except OSError:
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+
+
+_ensure_safe_stdio()
+_log_handlers: list[logging.Handler] = [logging.FileHandler(LOG_FILE, encoding="utf-8")]
+if getattr(sys.stderr, "isatty", lambda: False)():
+    _log_handlers.append(logging.StreamHandler())
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[logging.FileHandler(LOG_FILE, encoding="utf-8"), logging.StreamHandler()],
+    handlers=_log_handlers,
 )
 logger = logging.getLogger("karaoke-desktop")
 
@@ -159,11 +183,18 @@ class DesktopBridge:
 
     def restart_app(self) -> dict[str, bool]:
         """Spawn a fresh instance of Karaoke Studio and close the current window."""
-        subprocess.Popen(
-            [sys.executable, str(BASE_DIR / "desktop_app.py")],
-            cwd=str(BASE_DIR),
-            start_new_session=True,
-        )
+        log_fh = open(LOG_FILE, "ab")
+        try:
+            subprocess.Popen(
+                [sys.executable, str(BASE_DIR / "desktop_app.py")],
+                cwd=str(BASE_DIR),
+                stdin=subprocess.DEVNULL,
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        finally:
+            log_fh.close()
         if self._window:
             threading.Timer(0.25, self._window.destroy).start()
         return {"restarting": True}
@@ -179,26 +210,22 @@ def main() -> None:
     server: Optional[uvicorn.Server] = None
     server_thread: Optional[threading.Thread] = None
 
-    if _is_karaoke_server(DEFAULT_PORT):
-        port = DEFAULT_PORT
-        logger.info("Reusing existing Karaoke Studio server on port %s", port)
+    port = _find_free_port(DEFAULT_PORT)
+    config = uvicorn.Config("backend.main:app", host="0.0.0.0", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+
+    def _run() -> None:
+        server.run()
+
+    server_thread = threading.Thread(target=_run, daemon=True)
+    server_thread.start()
+
+    for _ in range(60):
+        if _is_karaoke_server(port):
+            break
+        time.sleep(0.25)
     else:
-        port = _find_free_port(DEFAULT_PORT)
-        config = uvicorn.Config("backend.main:app", host="0.0.0.0", port=port, log_level="warning")
-        server = uvicorn.Server(config)
-
-        def _run() -> None:
-            server.run()
-
-        server_thread = threading.Thread(target=_run, daemon=True)
-        server_thread.start()
-
-        for _ in range(60):
-            if _is_karaoke_server(port):
-                break
-            time.sleep(0.25)
-        else:
-            logger.error("Embedded server did not start in time on port %s", port)
+        logger.error("Embedded server did not start in time on port %s", port)
 
     bridge = DesktopBridge(port=port)
     url = f"http://127.0.0.1:{port}"

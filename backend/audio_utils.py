@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
+import numpy as np
 from mutagen import File as MutagenFile
 from mutagen.flac import FLAC
 from mutagen.id3 import APIC, ID3
@@ -284,6 +285,146 @@ def transcode_to_mp3(src: Path, dst: Path, bitrate: str = "256k") -> Path:
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=180, check=False)
     if res.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
         raise RuntimeError(f"ffmpeg transcode failed: {res.stderr[-400:]}")
+    return dst
+
+
+def decode_audio_to_pcm(src: Path, sample_rate: int = 44100) -> np.ndarray:
+    """Decode any audio/video file directly into contiguous float32 stereo PCM with shape (2, N)."""
+    ff_env = os.environ.copy()
+    ff_env["PATH"] = _search_path()
+    cmd = [
+        get_ffmpeg_bin(),
+        "-v",
+        "error",
+        "-i",
+        str(src),
+        "-vn",
+        "-ar",
+        str(sample_rate),
+        "-ac",
+        "2",
+        "-f",
+        "f32le",
+        "pipe:1",
+    ]
+    res = subprocess.run(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=180,
+        check=False,
+        env=ff_env,
+    )
+    if res.returncode != 0 or not res.stdout:
+        err = res.stderr.decode("utf-8", errors="replace")[-300:] if res.stderr else "sortida buida"
+        raise RuntimeError(f"No s'ha pogut descodificar el fitxer d'àudio: {err}")
+
+    raw = res.stdout
+    usable_bytes = len(raw) - (len(raw) % 8)  # 2 channels * 4 bytes/float32
+    if usable_bytes <= 0:
+        raise RuntimeError("El fitxer d'àudio descodificat és buit.")
+    pcm = np.frombuffer(raw, dtype=np.float32, count=usable_bytes // 4).reshape(-1, 2)
+    return np.ascontiguousarray(pcm.T, dtype=np.float32)
+
+
+def encode_pcm_to_mp3(
+    audio: np.ndarray,
+    dst: Path,
+    sample_rate: int = 44100,
+    bitrate: str = "256k",
+) -> Path:
+    """Stream float32 stereo PCM directly into ffmpeg libmp3lame without writing an intermediate WAV."""
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.ndim == 1:
+        arr = np.column_stack([arr, arr])
+    elif arr.ndim == 2:
+        if arr.shape[0] == 2 and arr.shape[1] != 2:
+            arr = arr.T
+        elif arr.shape[1] == 1:
+            arr = np.repeat(arr, 2, axis=1)
+        elif arr.shape[1] > 2:
+            arr = arr[:, :2]
+    else:
+        raise ValueError(f"Forma d'àudio invàlida per codificar a MP3: {arr.shape}")
+
+    arr = np.ascontiguousarray(np.clip(arr, -1.0, 1.0), dtype=np.float32)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_suffix(".tmp.mp3")
+
+    ff_env = os.environ.copy()
+    ff_env["PATH"] = _search_path()
+    cmd = [
+        get_ffmpeg_bin(),
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "f32le",
+        "-ar",
+        str(sample_rate),
+        "-ac",
+        "2",
+        "-i",
+        "pipe:0",
+        "-codec:a",
+        "libmp3lame",
+        "-b:a",
+        bitrate,
+        str(tmp),
+    ]
+
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        env=ff_env,
+    )
+    chunk_frames = 262144
+    write_error: Optional[Exception] = None
+    try:
+        assert proc.stdin is not None
+        for offset in range(0, arr.shape[0], chunk_frames):
+            proc.stdin.write(memoryview(arr[offset : offset + chunk_frames]).cast("B"))
+        proc.stdin.close()
+    except BrokenPipeError as exc:
+        write_error = exc
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except Exception:
+            pass
+    except Exception as exc:
+        write_error = exc
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except Exception:
+            pass
+
+    stderr_bytes = b""
+    try:
+        if proc.stderr is not None:
+            stderr_bytes = proc.stderr.read()
+            proc.stderr.close()
+        proc.wait(timeout=180)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        if proc.stderr is not None:
+            try:
+                proc.stderr.close()
+            except Exception:
+                pass
+        proc.wait()
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError("ffmpeg MP3 encode ha superat el temps límit.")
+
+    if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        err_text = stderr_bytes.decode("utf-8", errors="replace")[-400:] if stderr_bytes else str(write_error or "error desconegut")
+        raise RuntimeError(f"ffmpeg MP3 encode ha fallat: {err_text}")
+
+    tmp.replace(dst)
     return dst
 
 

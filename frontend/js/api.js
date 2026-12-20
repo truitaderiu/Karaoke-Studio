@@ -82,6 +82,9 @@ export const api = {
       body: JSON.stringify({ model }),
     }),
 
+  cancelSeparation: (songId) =>
+    request(`/api/songs/${songId}/cancel`, { method: "POST" }),
+
   fetchLyrics: (songId) =>
     request(`/api/songs/${songId}/lyrics/fetch`, { method: "POST" }),
 
@@ -137,8 +140,18 @@ export const api = {
   ytdlpReveal: (jobId) =>
     request(`/api/ytdlp/jobs/${jobId}/reveal`, { method: "POST" }),
 
-  subscribeEvents(onEvent) {
+  subscribeEvents(onEvent, onReconnect) {
     const es = new EventSource("/api/events");
+    let hadError = false;
+    es.onopen = () => {
+      if (hadError) {
+        hadError = false;
+        if (typeof onReconnect === "function") onReconnect();
+      }
+    };
+    es.onerror = () => {
+      hadError = true;
+    };
     es.onmessage = (e) => {
       try {
         const parsed = JSON.parse(e.data);

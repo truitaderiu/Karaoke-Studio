@@ -196,13 +196,16 @@
                     Accepta MP3, M4A, FLAC, WAV, OGG, MP4, MOV i MKV. També pots arrossegar fitxers en qualsevol moment damunt de la finestra.
                   </p>
                 </div>
-                <div class="model-pills" id="modelSelector" role="group" aria-label="Qualitat de separació"></div>
+                <div class="model-selector-wrap">
+                  <div class="model-pills" id="modelSelector" role="group" aria-label="Qualitat de separació"></div>
+                  <p class="model-hint" id="modelHint"></p>
+                </div>
               </div>
 
               <div class="dropzone" id="mainDropzone" role="button" tabindex="0" aria-label="Arrossega fitxers d'àudio o vídeo">
                 <div class="dropzone-icon" id="dropzoneIcon"></div>
                 <p class="dropzone-title">Arrossega cançons o carpetes aquí</p>
-                <p class="dropzone-note">Processament 100% local a l'Apple M2</p>
+                <p class="dropzone-note" id="dropzoneNote">Processament 100% local a la GPU del teu Mac</p>
                 <div class="dropzone-actions">
                   <button type="button" class="btn btn-primary" id="pickFilesBtn"></button>
                   <button type="button" class="btn btn-secondary" id="pickFolderBtn"></button>
