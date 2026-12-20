@@ -7,13 +7,14 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from backend.audio_utils import transcode_to_mp3
+from backend.audio_utils import get_ffmpeg_bin, transcode_to_mp3
 from backend.storage import MODELS_DIR, STEMS_DIR, UPLOADS_DIR, LibraryStore
 
 logger = logging.getLogger(__name__)
@@ -245,10 +246,10 @@ class SeparationManager:
             self._update_progress(song_id, 22, "Preparant l'àudio per a la IA…")
             wav_input = tmp_dir / "input.wav"
             ff_env = os.environ.copy()
-            ff_env["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{ff_env.get('PATH', '')}"
+            ff_env["PATH"] = f"{Path(sys.executable).parent}:/opt/homebrew/bin:/usr/local/bin:{ff_env.get('PATH', '')}"
             conv = subprocess.run(
                 [
-                    "ffmpeg",
+                    get_ffmpeg_bin(),
                     "-y",
                     "-i",
                     str(src_path),

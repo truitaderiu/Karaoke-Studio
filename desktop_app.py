@@ -173,8 +173,8 @@ def main() -> None:
     import uvicorn
     import webview
 
-    # Ensure Homebrew tools (ffmpeg) are visible when launched from Finder
-    os.environ["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{os.environ.get('PATH', '')}"
+    # Ensure venv binaries (ffmpeg / yt-dlp) and Homebrew tools are visible when launched from Finder
+    os.environ["PATH"] = f"{Path(sys.executable).parent}:/opt/homebrew/bin:/usr/local/bin:{os.environ.get('PATH', '')}"
 
     server: Optional[uvicorn.Server] = None
     server_thread: Optional[threading.Thread] = None

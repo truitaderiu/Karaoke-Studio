@@ -107,8 +107,10 @@ def new_song_id() -> str:
 
 
 def _encode_wav_to_mp3(wav_path: Path, mp3_path: Path) -> None:
+    from backend.audio_utils import get_ffmpeg_bin
+
     cmd = [
-        "ffmpeg",
+        get_ffmpeg_bin(),
         "-y",
         "-i",
         str(wav_path),

@@ -6,8 +6,11 @@ import colorsys
 import hashlib
 import logging
 import math
+import os
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Optional
 
@@ -20,6 +23,36 @@ from PIL import Image
 logger = logging.getLogger(__name__)
 
 _RUBBERBAND_AVAILABLE: Optional[bool] = None
+_DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+_SAMPLERATE_RE = re.compile(r"(\d{4,6})\s*Hz")
+
+
+def _search_path() -> str:
+    venv_bin = str(Path(sys.executable).parent)
+    return f"{venv_bin}:/opt/homebrew/bin:/usr/local/bin:{os.environ.get('PATH', '')}"
+
+
+def get_ffmpeg_bin() -> str:
+    """Resolve ffmpeg binary: system/venv PATH first, then bundled imageio-ffmpeg."""
+    found = shutil.which("ffmpeg", path=_search_path())
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and Path(exe).exists():
+            return str(exe)
+    except Exception:
+        pass
+    return "ffmpeg"
+
+
+def ffmpeg_available() -> bool:
+    bin_path = get_ffmpeg_bin()
+    if bin_path != "ffmpeg":
+        return Path(bin_path).exists()
+    return shutil.which("ffmpeg", path=_search_path()) is not None
 
 
 def has_rubberband() -> bool:
@@ -29,7 +62,7 @@ def has_rubberband() -> bool:
         return _RUBBERBAND_AVAILABLE
     try:
         res = subprocess.run(
-            ["ffmpeg", "-hide_banner", "-filters"],
+            [get_ffmpeg_bin(), "-hide_banner", "-filters"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -56,55 +89,89 @@ def clean_title_from_filename(filename: str) -> tuple[str, Optional[str]]:
 
 
 def probe_duration(file_path: Path) -> float:
-    """Return audio duration in seconds via ffprobe."""
+    """Return audio duration in seconds via ffprobe, falling back to ffmpeg -i."""
+    ffprobe = shutil.which("ffprobe", path=_search_path())
+    if ffprobe:
+        try:
+            res = subprocess.run(
+                [
+                    ffprobe,
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    str(file_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            val = res.stdout.strip()
+            if val:
+                return float(val)
+        except Exception:
+            pass
     try:
         res = subprocess.run(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=noprint_wrappers=1:nokey=1",
-                str(file_path),
-            ],
+            [get_ffmpeg_bin(), "-hide_banner", "-i", str(file_path)],
             capture_output=True,
             text=True,
             timeout=15,
             check=False,
         )
-        val = res.stdout.strip()
-        return float(val) if val else 0.0
+        m = _DURATION_RE.search(res.stderr or "")
+        if m:
+            return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
     except Exception:
-        return 0.0
+        pass
+    return 0.0
 
 
 def probe_sample_rate(file_path: Path) -> int:
-    """Return sample rate of the first audio stream via ffprobe."""
+    """Return sample rate of the first audio stream via ffprobe, falling back to ffmpeg -i."""
+    ffprobe = shutil.which("ffprobe", path=_search_path())
+    if ffprobe:
+        try:
+            res = subprocess.run(
+                [
+                    ffprobe,
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "a:0",
+                    "-show_entries",
+                    "stream=sample_rate",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    str(file_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            val = res.stdout.strip()
+            if val:
+                return int(val)
+        except Exception:
+            pass
     try:
         res = subprocess.run(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-select_streams",
-                "a:0",
-                "-show_entries",
-                "stream=sample_rate",
-                "-of",
-                "default=noprint_wrappers=1:nokey=1",
-                str(file_path),
-            ],
+            [get_ffmpeg_bin(), "-hide_banner", "-i", str(file_path)],
             capture_output=True,
             text=True,
             timeout=15,
             check=False,
         )
-        val = res.stdout.strip()
-        return int(val) if val else 44100
+        m = _SAMPLERATE_RE.search(res.stderr or "")
+        if m:
+            return int(m.group(1))
     except Exception:
-        return 44100
+        pass
+    return 44100
 
 
 def _save_embedded_cover(audio: Any, cover_out_path: Path) -> Optional[str]:
@@ -199,7 +266,7 @@ def transcode_to_mp3(src: Path, dst: Path, bitrate: str = "256k") -> Path:
     """Transcode any audio file to a clean 44.1kHz stereo MP3 for fast Web Audio decoding."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
-        "ffmpeg",
+        get_ffmpeg_bin(),
         "-y",
         "-i",
         str(src),
@@ -250,7 +317,7 @@ def render_pitch_shifted(src: Path, dst: Path, semitones: int) -> Path:
     af = _build_pitch_filter(semitones, sr)
     tmp = dst.with_suffix(".tmp.mp3")
     cmd = [
-        "ffmpeg",
+        get_ffmpeg_bin(),
         "-y",
         "-i",
         str(src),
@@ -299,7 +366,7 @@ def render_mixed_export(
             f"[i][v]amix=inputs=2:duration=longest:normalize=0{pitch_suffix}[out]"
         )
         cmd = [
-            "ffmpeg",
+            get_ffmpeg_bin(),
             "-y",
             "-i",
             str(inst_path),
@@ -322,7 +389,7 @@ def render_mixed_export(
     else:
         af = f"volume={inst_volume:.3f}{pitch_suffix}"
         cmd = [
-            "ffmpeg",
+            get_ffmpeg_bin(),
             "-y",
             "-i",
             str(inst_path),

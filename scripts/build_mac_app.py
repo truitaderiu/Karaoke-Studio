@@ -139,7 +139,7 @@ def build_bundle() -> None:
     launcher = macos_dir / "KaraokeStudio"
     launcher.write_text(
         f"""#!/usr/bin/env bash
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="{BASE_DIR / '.venv' / 'bin'}:/opt/homebrew/bin:/usr/local/bin:$PATH"
 exec "{VENV_PYTHON}" "{DESKTOP_SCRIPT}" >> "$HOME/Library/Logs/KaraokeStudio.log" 2>&1
 """,
         encoding="utf-8",
@@ -150,11 +150,15 @@ exec "{VENV_PYTHON}" "{DESKTOP_SCRIPT}" >> "$HOME/Library/Logs/KaraokeStudio.log
     import sys
 
     apps_target = Path("/Applications/Karaoke Studio.app")
-    if "--install-applications" in sys.argv or apps_target.exists():
-        if apps_target.exists():
-            shutil.rmtree(apps_target)
-        shutil.copytree(APP_PATH, apps_target)
-        print(f"INSTALLED: {apps_target}")
+    user_apps_target = Path.home() / "Applications" / "Karaoke Studio.app"
+    if "--install-applications" in sys.argv or apps_target.exists() or user_apps_target.exists():
+        # Prefer /Applications when writable; fall back to ~/Applications (no admin password needed)
+        dest = apps_target if os.access("/Applications", os.W_OK) else user_apps_target
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(APP_PATH, dest)
+        print(f"INSTALLED: {dest}")
 
 
 if __name__ == "__main__":

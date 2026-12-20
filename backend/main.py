@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from backend.audio_utils import (
     extract_album_palette,
     extract_metadata,
+    ffmpeg_available,
     has_rubberband,
     render_mixed_export,
     render_pitch_shifted,
@@ -164,7 +165,7 @@ async def health() -> dict[str, Any]:
         "repo_url": GITHUB_REPO_URL,
         "engine": ENGINE_INFO["engine"],
         "mps": ENGINE_INFO["mps"],
-        "ffmpeg": shutil.which("ffmpeg") is not None,
+        "ffmpeg": ffmpeg_available(),
         "rubberband": has_rubberband(),
         "models": get_available_models(),
         "lan_url": f"http://{lan_ip}:8765" if lan_ip else None,

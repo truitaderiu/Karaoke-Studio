@@ -26,6 +26,7 @@ from mutagen.id3 import APIC, ID3, ID3NoHeaderError, TALB, TDRC, TIT2, TPE1
 from mutagen.mp4 import MP4, MP4Cover
 from PIL import Image
 
+from backend.audio_utils import ffmpeg_available, get_ffmpeg_bin
 from backend.lyrics_service import HTTP_HEADERS, search_itunes_songs
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,7 @@ PYPI_YTDLP_URL = "https://pypi.org/pypi/yt-dlp/json"
 
 def _augmented_env() -> dict[str, str]:
     env = os.environ.copy()
-    env["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{env.get('PATH', '')}"
+    env["PATH"] = f"{Path(sys.executable).parent}:/opt/homebrew/bin:/usr/local/bin:{env.get('PATH', '')}"
     return env
 
 
@@ -82,7 +83,7 @@ def get_ytdlp_status() -> dict[str, Any]:
                 version = res.stdout.strip()
         except Exception:
             pass
-    ffmpeg_ok = shutil.which("ffmpeg", path=_augmented_env()["PATH"]) is not None
+    ffmpeg_ok = ffmpeg_available()
     return {
         "available": bool(binary),
         "path": binary,
@@ -567,6 +568,9 @@ class YtdlpJobManager:
                 cmd += ["-x", "--audio-format", "m4a", "--audio-quality", "0"]
             else:
                 cmd += ["-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best", "--merge-output-format", "mp4"]
+            ff_bin = get_ffmpeg_bin()
+            if ff_bin and Path(ff_bin).exists():
+                cmd += ["--ffmpeg-location", str(Path(ff_bin).parent)]
             cmd.append(url)
 
             proc = subprocess.Popen(
