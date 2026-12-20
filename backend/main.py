@@ -359,12 +359,8 @@ def _ingest_local_path(src_path: Path, model: str = "fast", auto_separate: bool 
     song_id = new_song_id()
     saved_name = f"{song_id}{ext}"
     dest = UPLOADS_DIR / saved_name
-    old_file = song.get("original_file")
-    if old_file and old_file != saved_name:
-        (UPLOADS_DIR / old_file).unlink(missing_ok=True)
-    stem_dir = STEMS_DIR / song_id
-    if stem_dir.exists():
-        shutil.rmtree(stem_dir, ignore_errors=True)
+    if src_path.stat().st_size == 0:
+        raise ValueError("El fitxer està buit (0 bytes)")
     shutil.copy2(src_path, dest)
 
     meta = extract_metadata(dest, orig_name, COVERS_DIR / song_id)
