@@ -18,6 +18,19 @@ echo "  (No cal que facis res, trigarà uns 2 minuts)"
 echo "=================================================="
 echo ""
 
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "ERROR: Aquest instal·lador és per a macOS. En Linux o altres sistemes, fes servir ./install.sh."
+  exit 1
+fi
+
+ARCH="$(uname -m)"
+MACOS_VER="$(sw_vers -productVersion 2>/dev/null || echo '?')"
+echo "Sistema detectat: macOS ${MACOS_VER} (${ARCH})"
+if [[ "$ARCH" != "arm64" ]]; then
+  echo "AVÍS: Karaoke Studio està optimitzada per a Mac amb Apple Silicon (M1–M4). En Mac Intel poden faltar rodes precompilades de PyTorch."
+fi
+echo ""
+
 # 1. Descarregar l'app sense necessitar git ni Xcode
 echo "[1/5] Descarregant Karaoke Studio..."
 curl -fsSL "$REPO_TARBALL" -o "$TMP_DIR/app.tar.gz"
@@ -50,15 +63,18 @@ UV_BIN="$(command -v uv)"
 
 cd "$INSTALL_DIR"
 
-# 3. Crear l'entorn aïllat amb Python 3.11 automàtic
+# 3. Crear l'entorn aïllat amb Python 3.11 automàtic (inclou pip amb --seed)
 echo "[3/5] Configurant l'entorn intern..."
 if [[ ! -d ".venv" ]]; then
-  "$UV_BIN" venv --python 3.11 .venv
+  "$UV_BIN" venv --seed --python 3.11 .venv
+elif ! .venv/bin/python -m pip --version >/dev/null 2>&1; then
+  "$UV_BIN" pip install --python .venv/bin/python pip
 fi
 
-# 4. Instal·lar totes les dependències (inclou IA, app nativa, yt-dlp i ffmpeg integrat)
+# 4. Instal·lar totes les dependències (inclou IA, app nativa, yt-dlp i ffmpeg integrat; sense compilar diffq)
 echo "[4/5] Instal·lant la IA de separació de veus i ffmpeg (triga una mica)..."
 "$UV_BIN" pip install --python .venv/bin/python -r requirements.txt
+"$UV_BIN" pip install --python .venv/bin/python --no-deps "audio-separator>=0.45"
 "$UV_BIN" pip install --python .venv/bin/python --upgrade yt-dlp imageio-ffmpeg
 
 # Si el Mac no té ffmpeg instal·lat al sistema, enllacem el que porta imageio-ffmpeg

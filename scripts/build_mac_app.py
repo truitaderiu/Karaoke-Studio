@@ -120,12 +120,18 @@ def build_bundle() -> None:
 
     generate_app_icon(res_dir / "AppIcon.icns")
 
+    version_file = BASE_DIR / "VERSION"
+    try:
+        app_version = version_file.read_text(encoding="utf-8").strip() or "1.0.4"
+    except Exception:
+        app_version = "1.0.4"
+
     info = {
         "CFBundleName": "Karaoke Studio",
         "CFBundleDisplayName": "Karaoke Studio",
         "CFBundleIdentifier": "local.karaokestudio.app",
-        "CFBundleVersion": "2.0.0",
-        "CFBundleShortVersionString": "2.0",
+        "CFBundleVersion": app_version,
+        "CFBundleShortVersionString": app_version,
         "CFBundlePackageType": "APPL",
         "CFBundleExecutable": "KaraokeStudio",
         "CFBundleIconFile": "AppIcon",

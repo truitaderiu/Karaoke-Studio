@@ -6,6 +6,7 @@ Preserves user data (data/) and local Python environment (.venv/) at all times.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import logging
 import shutil
 import subprocess
@@ -39,6 +40,7 @@ _SYNC_ENTRIES = (
     "desktop_app.py",
     "start.sh",
     "install.sh",
+    "setup_mac.sh",
     "requirements.txt",
     "VERSION",
     "README.md",
@@ -161,12 +163,40 @@ def _copy_tarball_contents(src_root: Path) -> None:
             shutil.copy2(src, dst)
 
 
+def _find_uv_bin() -> Optional[str]:
+    found = shutil.which("uv")
+    if found:
+        return found
+    for candidate in (Path.home() / ".local" / "bin" / "uv", Path.home() / ".cargo" / "bin" / "uv"):
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+def _pip_install(args: list[str], timeout: int = 300) -> subprocess.CompletedProcess[str]:
+    if importlib.util.find_spec("pip") is not None:
+        cmd = [sys.executable, "-m", "pip", "install", *args]
+    else:
+        uv_bin = _find_uv_bin()
+        if not uv_bin:
+            raise RuntimeError("No s'ha trobat ni pip ni uv per actualitzar les dependències.")
+        cmd = [uv_bin, "pip", "install", "--python", sys.executable, *args]
+    return subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
 def apply_app_update() -> dict[str, Any]:
     """Pull/download latest code from GitHub without touching data/ or .venv/."""
     if not _UPDATE_LOCK.acquire(blocking=False):
         raise RuntimeError("Ja hi ha una actualització en curs.")
     try:
         req_before = _file_sha256(REQ_FILE)
+        version_before = _file_sha256(VERSION_FILE)
         build_script = BASE_DIR / "scripts" / "build_mac_app.py"
         build_before = _file_sha256(build_script)
 
@@ -201,20 +231,17 @@ def apply_app_update() -> dict[str, Any]:
         req_after = _file_sha256(REQ_FILE)
         deps_updated = False
         if req_before != req_after and REQ_FILE.exists():
-            pip_res = subprocess.run(
-                [sys.executable, "-m", "pip", "install", "-r", str(REQ_FILE)],
-                capture_output=True,
-                text=True,
-                timeout=300,
-                check=False,
-            )
-            deps_updated = pip_res.returncode == 0
-            if pip_res.returncode != 0:
-                logger.warning("pip install after update failed: %s", pip_res.stderr[-300:])
+            r1 = _pip_install(["-r", str(REQ_FILE)])
+            r2 = _pip_install(["--no-deps", "audio-separator>=0.45"]) if r1.returncode == 0 else r1
+            deps_updated = r1.returncode == 0 and r2.returncode == 0
+            if not deps_updated:
+                failed = r1 if r1.returncode != 0 else r2
+                logger.warning("pip install after update failed: %s", (failed.stderr or failed.stdout)[-300:])
 
         build_after = _file_sha256(build_script)
+        version_after = _file_sha256(VERSION_FILE)
         app_rebuilt = False
-        if build_before != build_after and build_script.exists() and sys.platform == "darwin":
+        if (build_before != build_after or version_before != version_after) and build_script.exists() and sys.platform == "darwin":
             b_res = subprocess.run(
                 [sys.executable, str(build_script)],
                 capture_output=True,

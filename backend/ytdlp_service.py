@@ -7,6 +7,7 @@ No DRM bypass, CAPTCHA bypass, or browser-cookie flags are used.
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import logging
@@ -137,8 +138,20 @@ def install_or_update_ytdlp() -> dict[str, Any]:
         raise RuntimeError("Ja s'està instal·lant o actualitzant yt-dlp.")
     try:
         before = get_ytdlp_status()
+        if importlib.util.find_spec("pip") is not None:
+            cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"]
+        else:
+            uv_bin = shutil.which("uv")
+            if not uv_bin:
+                for candidate in (Path.home() / ".local" / "bin" / "uv", Path.home() / ".cargo" / "bin" / "uv"):
+                    if candidate.exists():
+                        uv_bin = str(candidate)
+                        break
+            if not uv_bin:
+                raise RuntimeError("No s'ha trobat ni pip ni uv per instal·lar yt-dlp.")
+            cmd = [uv_bin, "pip", "install", "--python", sys.executable, "--upgrade", "yt-dlp"]
         res = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"],
+            cmd,
             capture_output=True,
             text=True,
             timeout=180,
