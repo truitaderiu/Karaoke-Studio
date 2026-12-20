@@ -10,29 +10,94 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 APP_PATH = BASE_DIR / "Karaoke Studio.app"
 VENV_PYTHON = BASE_DIR / ".venv" / "bin" / "python"
 DESKTOP_SCRIPT = BASE_DIR / "desktop_app.py"
+ICON_MASTER = BASE_DIR / "scripts" / "app_icon_master.png"
 
 
-def generate_app_icon(out_icns: Path) -> None:
-    """Render a crisp 1024x1024 macOS rounded-squircle vinyl + acoustic wave icon (no generic AI mic/sparkles)."""
-    size = 1024
-    # Render at 2x for smooth anti-aliasing
+def _squircle_mask(size: int, exponent: float = 5.0) -> Image.Image:
+    """Render an Apple HIG continuous-curvature superellipse mask (|x|^n + |y|^n <= 1) at 2x supersampling."""
+    hi = size * 2
+    try:
+        import numpy as np
+
+        coords = np.linspace(-1.0, 1.0, hi, dtype=np.float32)
+        xx, yy = np.meshgrid(coords, coords)
+        dist = np.abs(xx) ** exponent + np.abs(yy) ** exponent
+        # Smooth 1-pixel anti-aliased edge around dist == 1
+        alpha = np.clip((1.0 - dist) * (hi * 0.18) + 0.5, 0.0, 1.0)
+        mask_hi = Image.fromarray((alpha * 255).astype(np.uint8), mode="L")
+    except Exception:
+        mask_hi = Image.new("L", (hi, hi), 0)
+        draw = ImageDraw.Draw(mask_hi)
+        draw.rounded_rectangle([0, 0, hi - 1, hi - 1], radius=int(hi * 0.2237), fill=255)
+    return mask_hi.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def _render_master_squircle_icon(master_path: Path, size: int = 1024) -> Image.Image:
+    """Composite full-bleed artwork into Apple's 824x824 macOS squircle with subtle rim highlight & Dock shadow."""
+    body_size = 824
+    pad_x = (size - body_size) // 2  # 100px
+    pad_y = 96  # Apple optical vertical balance (slightly higher than geometric center)
+
+    raw = Image.open(master_path).convert("RGBA")
+    w, h = raw.size
+    side = min(w, h)
+    left = (w - side) // 2
+    top = (h - side) // 2
+    art = raw.crop((left, top, left + side, top + side)).resize((body_size, body_size), Image.Resampling.LANCZOS)
+
+    mask = _squircle_mask(body_size, exponent=5.0)
+
+    # Subtle top-lit inner anodized rim highlight (1.5px around squircle contour)
+    inner_mask = _squircle_mask(body_size - 4, exponent=5.0)
+    rim_alpha = Image.new("L", (body_size, body_size), 0)
+    inner_full = Image.new("L", (body_size, body_size), 0)
+    inner_full.paste(inner_mask, (2, 2))
+    rim_mask = Image.eval(mask, lambda v: v)
+    try:
+        import numpy as np
+
+        outer_arr = np.array(mask, dtype=np.float32) / 255.0
+        inner_arr = np.array(inner_full, dtype=np.float32) / 255.0
+        ring = np.clip(outer_arr - inner_arr, 0.0, 1.0)
+        grad_y = np.linspace(0.24, 0.06, body_size, dtype=np.float32)[:, None]
+        rim_arr = (ring * grad_y * 255.0).astype(np.uint8)
+        rim_alpha = Image.fromarray(rim_arr, mode="L")
+    except Exception:
+        rim_alpha = rim_mask.point(lambda _: 0)
+
+    body = Image.new("RGBA", (body_size, body_size), (0, 0, 0, 0))
+    body.paste(art, (0, 0), mask)
+    rim_layer = Image.new("RGBA", (body_size, body_size), (255, 255, 255, 255))
+    body = Image.composite(rim_layer, body, rim_alpha)
+
+    # Apple-style subtle downward drop shadow
+    shadow_alpha = mask.point(lambda v: int(v * 0.38))
+    shadow_canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    shadow_fill = Image.new("RGBA", (body_size, body_size), (0, 0, 0, 255))
+    shadow_canvas.paste(shadow_fill, (pad_x, pad_y + 12), shadow_alpha)
+    shadow_canvas = shadow_canvas.filter(ImageFilter.GaussianBlur(radius=18))
+
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.alpha_composite(shadow_canvas)
+    out.paste(body, (pad_x, pad_y), mask)
+    return out
+
+
+def _render_fallback_vinyl_icon(size: int = 1024) -> Image.Image:
+    """Fallback procedural vinyl icon if scripts/app_icon_master.png is missing."""
     hi = size * 2
     img = Image.new("RGBA", (hi, hi), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    # Outer macOS squircle padding (~9% inset)
     pad = int(hi * 0.09)
     rad = int(hi * 0.21)
-    box = [pad, pad, hi - pad, hi - pad]
-    draw.rounded_rectangle(box, radius=rad, fill=(28, 28, 32, 255))
-
-    # Subtle inner border highlight
+    draw.rounded_rectangle([pad, pad, hi - pad, hi - pad], radius=rad, fill=(28, 28, 32, 255))
     draw.rounded_rectangle(
         [pad + 6, pad + 6, hi - pad - 6, hi - pad - 6],
         radius=rad - 6,
@@ -40,7 +105,6 @@ def generate_app_icon(out_icns: Path) -> None:
         width=6,
     )
 
-    # Concentric vinyl grooves
     cx, cy = hi // 2, hi // 2
     for radius, alpha, width in [
         (int(hi * 0.34), 26, 5),
@@ -54,30 +118,24 @@ def generate_app_icon(out_icns: Path) -> None:
             width=width,
         )
 
-    # Warm terracotta-coral label disk centerpiece
     label_r = int(hi * 0.195)
-    draw.ellipse(
-        [cx - label_r, cy - label_r, cx + label_r, cy + label_r],
-        fill=(201, 59, 47, 255),
-    )
+    draw.ellipse([cx - label_r, cy - label_r, cx + label_r, cy + label_r], fill=(201, 59, 47, 255))
+    ring_r = int(hi * 0.165)
+    draw.ellipse([cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r], outline=(245, 238, 224, 190), width=8)
+    spindle_r = int(hi * 0.04)
+    draw.ellipse([cx - spindle_r, cy - spindle_r, cx + spindle_r, cy + spindle_r], fill=(215, 215, 220, 255))
+    hole_r = int(hi * 0.018)
+    draw.ellipse([cx - hole_r, cy - hole_r, cx + hole_r, cy + hole_r], fill=(24, 24, 28, 255))
+    return img.resize((size, size), Image.Resampling.LANCZOS)
 
-    # Minimalist crisp ivory acoustic wave bars inside the vinyl label
-    bars = [
-        (-150, 74),
-        (-75, 138),
-        (0, 192),
-        (75, 128),
-        (150, 68),
-    ]
-    bar_w = 34
-    for dx, h_total in bars:
-        x0 = cx + dx - bar_w // 2
-        x1 = cx + dx + bar_w // 2
-        y0 = cy - h_total // 2
-        y1 = cy + h_total // 2
-        draw.rounded_rectangle([x0, y0, x1, y1], radius=bar_w // 2, fill=(248, 244, 238, 255))
 
-    master = img.resize((size, size), Image.Resampling.LANCZOS)
+def generate_app_icon(out_icns: Path) -> None:
+    """Compile a crisp Retina macOS AppIcon.icns from the studio vinyl master (or procedural fallback)."""
+    size = 1024
+    if ICON_MASTER.exists():
+        master = _render_master_squircle_icon(ICON_MASTER, size=size)
+    else:
+        master = _render_fallback_vinyl_icon(size=size)
 
     with tempfile.TemporaryDirectory() as tmp_str:
         iconset = Path(tmp_str) / "AppIcon.iconset"
