@@ -1,0 +1,17 @@
+# Python environment
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# User audio, generated stems, covers, downloaded AI models, exports
+data/
+
+# Local built macOS bundle (references local .venv path)
+Karaoke Studio.app/
+
+# Design review artifacts
+.impeccable/
+
+# macOS
+.DS_Store

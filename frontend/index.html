@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Karaoke Studio</title>
+  <meta name="description" content="Aplicació de karaoke en local amb separació de veus per IA i lletres amb el color de cada àlbum." />
+  <link rel="stylesheet" href="/styles/tokens.css" />
+  <link rel="stylesheet" href="/styles/app.css" />
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <div class="global-drop-overlay" id="globalDropOverlay" hidden>
+      <div class="global-drop-box">
+        <div id="globalDropIcon"></div>
+        <p class="global-drop-title">Deixa anar els fitxers d'àudio o vídeo</p>
+        <p class="global-drop-sub">MP3 · M4A · FLAC · WAV · OGG · MP4 · MOV</p>
+      </div>
+    </div>
+
+    <!-- Sidebar Rail -->
+    <aside class="sidebar" id="sidebar" aria-label="Biblioteca i navegació">
+      <div class="sidebar-brand">
+        <div class="brand-mark">
+          <span class="brand-vinyl" id="brandGlyph"></span>
+          <h1 class="brand-title">Karaoke Studio</h1>
+        </div>
+        <button class="rail-close-btn" id="railCloseBtn" aria-label="Tancar el menú"></button>
+      </div>
+
+      <nav class="rail-nav" aria-label="Seccions">
+        <button class="nav-item active" data-view="stage" id="navStage">
+          <span class="nav-icon"></span>
+          <span>Lletra i reproducció</span>
+        </button>
+        <button class="nav-item" data-view="generate" id="navGenerate">
+          <span class="nav-icon"></span>
+          <span>Cercar i afegir</span>
+        </button>
+        <div class="nav-divider" role="separator"></div>
+        <button class="nav-item" data-view="ytdlp" id="navYtdlp">
+          <span class="nav-icon"></span>
+          <span>Descarregador yt-dlp</span>
+        </button>
+      </nav>
+
+      <div class="library-head">
+        <div class="library-heading-row">
+          <h2 class="library-heading">Biblioteca</h2>
+          <span class="mono" style="font-size:11px;color:var(--text-muted);" id="libraryCount">0</span>
+        </div>
+        <div class="search-box">
+          <span id="searchIconWrap"></span>
+          <input
+            type="search"
+            id="librarySearch"
+            class="search-input"
+            placeholder="Filtrar..."
+            aria-label="Filtrar a la biblioteca"
+          />
+        </div>
+      </div>
+
+      <div class="song-list" id="songList" role="list"></div>
+
+      <div class="sidebar-footer">
+        <div class="engine-line">
+          <span class="status-dot" id="engineDot"></span>
+          <span id="engineStatusText">Connectant motor IA…</span>
+        </div>
+        <div class="lan-hint" id="lanHintText"></div>
+        <div class="app-update-row">
+          <span class="mono app-version-text" id="appVersionText">v1.0.0</span>
+          <button type="button" class="app-update-btn" id="appUpdateBtn" title="Comprovar actualitzacions a GitHub">Actualitzar</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area">
+      <!-- Panel 1: Spotify-Style Album-Color Lyrics Stage -->
+      <section class="panel stage-panel active" id="panelStage" aria-label="Lletra i reproducció">
+        <header class="stage-topbar">
+          <div class="topbar-left">
+            <button class="mobile-menu-btn stage-btn" id="mobileMenuBtnStage" aria-label="Obrir biblioteca"></button>
+            <div class="stage-art" id="stageArt"></div>
+            <div class="stage-track-meta">
+              <h2 class="stage-title" id="stageTitle">Karaoke Studio</h2>
+              <div class="stage-subtitle" id="stageSubtitle"></div>
+            </div>
+          </div>
+
+          <div class="topbar-actions">
+            <div class="swatch-picker" id="swatchPicker" title="Color del fons" role="group" aria-label="Color del fons de la lletra"></div>
+            <button class="btn stage-btn" id="toggleDrawerBtn" title="Editar o sincronitzar la lletra" aria-label="Editar lletra"></button>
+            <button class="btn stage-btn" id="fullscreenBtn" title="Pantalla completa (F)" aria-label="Pantalla completa"></button>
+            <button class="btn stage-btn" id="exportBtn" title="Exportar versió MP3" aria-label="Exportar MP3"></button>
+          </div>
+        </header>
+
+        <div class="stage-toolbar" id="stageToolbar">
+          <div class="stage-status-group" id="stageStatusGroup"></div>
+          <div class="stage-status-group">
+            <div class="vocal-presets" role="group" aria-label="Nivell de veu">
+              <button class="preset-btn active" data-vocal="0">Sense veu</button>
+              <button class="preset-btn" data-vocal="0.2">Veu guia</button>
+              <button class="preset-btn" data-vocal="1">Original</button>
+            </div>
+            <button class="btn stage-btn-quiet" id="fetchLyricsBtn" title="Cercar lletra sincronitzada"></button>
+          </div>
+        </div>
+
+        <div class="stage-body" id="stageBody">
+          <div class="lyrics-stage" id="lyricsStage">
+            <div id="lyricsContainer"></div>
+          </div>
+
+          <aside class="lyric-drawer" id="lyricDrawer" hidden aria-label="Editor i sincronitzador de lletres">
+            <div class="drawer-head">
+              <h3>Lletres</h3>
+              <button class="btn btn-ghost" id="closeDrawerBtn" aria-label="Tancar editor"></button>
+            </div>
+            <div class="drawer-tabs">
+              <button class="tab-btn active" data-tab="edit">Editor LRC</button>
+              <button class="tab-btn" data-tab="sync">Sincronitzar</button>
+            </div>
+            <div class="drawer-content" id="drawerEditTab">
+              <p style="margin:0;font-size:12.5px;color:var(--text-secondary);">
+                Format <code class="mono">[mm:ss.xx]</code>. Pots buscar la lletra automàticament o editar-la aquí.
+              </p>
+              <textarea id="lrcTextarea" class="lrc-textarea" spellcheck="false" placeholder="[00:12.50]Escriu o enganxa la lletra sincronitzada..."></textarea>
+              <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;">
+                <button class="btn btn-secondary" id="drawerFetchBtn"></button>
+                <button class="btn btn-primary" id="saveLyricsBtn"></button>
+              </div>
+            </div>
+            <div class="drawer-content" id="drawerSyncTab" hidden>
+              <p style="margin:0;font-size:12.5px;color:var(--text-secondary);">
+                Reprodueix la cançó i prem <strong>Espai</strong> cada cop que comenci una línia.
+              </p>
+              <div style="display:flex;gap:8px;">
+                <button class="btn btn-primary" id="tapSyncBtn" style="flex:1;"></button>
+                <button class="btn btn-secondary" id="resetSyncBtn">Reiniciar</button>
+              </div>
+              <div class="sync-list" id="syncList"></div>
+              <button class="btn btn-secondary" id="saveSyncedBtn" style="margin-top:auto;">Desar sincronització</button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Panel 2: Search & Add Files -->
+      <section class="panel" id="panelGenerate" aria-label="Cercar i afegir">
+        <header class="neutral-topbar">
+          <div class="topbar-left">
+            <button class="mobile-menu-btn" id="mobileMenuBtnGen" aria-label="Obrir biblioteca"></button>
+            <h2 class="neutral-title">Cercar i afegir</h2>
+          </div>
+        </header>
+
+        <div class="scroll-panel">
+          <div class="content-column">
+            <div class="surface-block">
+              <div class="block-head">
+                <h3 class="section-heading">Cerca una cançó o enganxa un enllaç d'Spotify</h3>
+                <p class="section-lead">
+                  Importa la portada, els colors de l'àlbum i la lletra sincronitzada. Pots escoltar una mostra oficial de 30 s abans d'afegir-la.
+                </p>
+              </div>
+              <form class="universal-search-form" id="universalSearchForm">
+                <div class="universal-input-wrap">
+                  <span id="universalSearchIcon"></span>
+                  <input
+                    type="text"
+                    id="universalSearchInput"
+                    class="universal-search-input"
+                    placeholder="Títol i artista, o enllaç d'Spotify..."
+                    aria-label="Cercar cançó o enllaç d'Spotify"
+                    required
+                  />
+                </div>
+                <button type="submit" class="btn btn-primary btn-lg" id="universalSearchBtn"></button>
+              </form>
+              <p class="drm-hint" id="drmHint">
+                Per drets d'autor i DRM, l'app no descarrega àudio d'Spotify ni de YouTube; vincula el teu fitxer local (o tota la carpeta de música) per separar-ne la veu.
+              </p>
+              <div id="searchResultsArea"></div>
+            </div>
+
+            <div class="surface-block">
+              <div class="upload-head">
+                <div>
+                  <h3 class="section-heading" style="font-size:1.18rem;">Afegeix fitxers del teu Mac</h3>
+                  <p class="section-lead" style="font-size:13.5px;">
+                    Accepta MP3, M4A, FLAC, WAV, OGG, MP4, MOV i MKV. També pots arrossegar fitxers en qualsevol moment damunt de la finestra.
+                  </p>
+                </div>
+                <div class="model-pills" id="modelSelector" role="group" aria-label="Qualitat de separació"></div>
+              </div>
+
+              <div class="dropzone" id="mainDropzone" role="button" tabindex="0" aria-label="Arrossega fitxers d'àudio o vídeo">
+                <div class="dropzone-icon" id="dropzoneIcon"></div>
+                <p class="dropzone-title">Arrossega cançons o carpetes aquí</p>
+                <p class="dropzone-note">Processament 100% local a l'Apple M2</p>
+                <div class="dropzone-actions">
+                  <button type="button" class="btn btn-primary" id="pickFilesBtn"></button>
+                  <button type="button" class="btn btn-secondary" id="pickFolderBtn"></button>
+                </div>
+                <input type="file" id="fileInput" multiple accept=".mp3,.wav,.flac,.m4a,.ogg,.opus,.aac,.webm,.mp4,.mov,.mkv,audio/*,video/*" hidden />
+                <input type="file" id="folderInput" webkitdirectory multiple accept=".mp3,.wav,.flac,.m4a,.ogg,.opus,.aac,.webm,.mp4,.mov,.mkv,audio/*,video/*" hidden />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Panel 3: Standalone yt-dlp Utility -->
+      <section class="panel" id="panelYtdlp" aria-label="Descarregador yt-dlp">
+        <header class="neutral-topbar" style="justify-content:space-between;gap:10px;">
+          <div class="topbar-left">
+            <button class="mobile-menu-btn" id="mobileMenuBtnYtdlp" aria-label="Obrir biblioteca"></button>
+            <h2 class="neutral-title">Descarregador yt-dlp</h2>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+            <span class="mono ytdlp-version" id="ytdlpVersionBadge">Comprovant…</span>
+            <button type="button" class="btn btn-secondary" id="ytdlpManageBtn" style="padding:5px 10px;font-size:12px;">Instal·lar yt-dlp</button>
+          </div>
+        </header>
+
+        <div class="scroll-panel">
+          <div class="content-column">
+            <div class="surface-block" id="ytdlpMissingBanner" hidden>
+              <div class="block-head">
+                <h3 class="section-heading" style="font-size:1.12rem;">yt-dlp no està instal·lat</h3>
+                <p class="section-lead">
+                  Instal·la'l dins de la mateixa app amb un clic (no cal Homebrew ni permisos d'administrador).
+                </p>
+              </div>
+              <div>
+                <button type="button" class="btn btn-primary" id="ytdlpBannerInstallBtn">Instal·lar yt-dlp ara</button>
+              </div>
+            </div>
+
+            <div class="surface-block">
+              <div class="block-head">
+                <h3 class="section-heading">Analitza qualsevol enllaç</h3>
+                <p class="section-lead">
+                  Eina independent de la biblioteca karaoke. Detecta si el vídeo és una cançó i li posa automàticament les metadades i portada.
+                </p>
+              </div>
+              <form class="universal-search-form" id="ytdlpProbeForm">
+                <div class="universal-input-wrap">
+                  <span id="ytdlpLinkIcon"></span>
+                  <input
+                    type="url"
+                    id="ytdlpUrlInput"
+                    class="universal-search-input"
+                    placeholder="https://..."
+                    aria-label="Enllaç del vídeo o àudio"
+                    required
+                  />
+                </div>
+                <button type="submit" class="btn btn-primary btn-lg" id="ytdlpProbeBtn"></button>
+              </form>
+              <p class="drm-hint" id="ytdlpNote">
+                Utilitza aquesta eina només amb contingut propi o del qual tinguis drets o permís de descàrrega.
+              </p>
+
+              <div class="ytdlp-probe-card" id="ytdlpProbeCard" hidden>
+                <div class="ytdlp-probe-head">
+                  <div class="ytdlp-thumb" id="ytdlpThumb"></div>
+                  <div class="ytdlp-probe-info">
+                    <div class="ytdlp-probe-title" id="ytdlpRawTitle"></div>
+                    <div class="ytdlp-probe-sub" id="ytdlpRawSub"></div>
+                    <label class="song-detect-toggle">
+                      <input type="checkbox" id="ytdlpIsSong" />
+                      <span id="ytdlpDetectLabel">Etiquetar com a cançó</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="meta-grid" id="ytdlpMetaFields">
+                  <label class="meta-field">
+                    <span>Títol</span>
+                    <input type="text" id="ytdlpMetaTitle" class="meta-input" />
+                  </label>
+                  <label class="meta-field">
+                    <span>Artista</span>
+                    <input type="text" id="ytdlpMetaArtist" class="meta-input" />
+                  </label>
+                  <label class="meta-field">
+                    <span>Àlbum</span>
+                    <input type="text" id="ytdlpMetaAlbum" class="meta-input" />
+                  </label>
+                  <label class="meta-field">
+                    <span>Any</span>
+                    <input type="text" id="ytdlpMetaYear" class="meta-input mono" maxlength="4" />
+                  </label>
+                </div>
+
+                <div class="ytdlp-controls-row">
+                  <div class="model-pills" id="ytdlpFormatPills" role="group" aria-label="Format de sortida">
+                    <button type="button" class="model-pill selected" data-fmt="m4a">Àudio M4A</button>
+                    <button type="button" class="model-pill" data-fmt="mp3">Àudio MP3</button>
+                    <button type="button" class="model-pill" data-fmt="mp4">Vídeo MP4</button>
+                  </div>
+
+                  <div class="folder-row">
+                    <input type="text" id="ytdlpOutputDir" class="meta-input mono" style="flex:1;min-width:180px;" aria-label="Carpeta de destí" />
+                    <button type="button" class="btn btn-secondary" id="ytdlpPickFolderBtn"></button>
+                  </div>
+                </div>
+
+                <div style="display:flex;justify-content:flex-end;">
+                  <button type="button" class="btn btn-primary btn-lg" id="ytdlpDownloadBtn"></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="surface-block">
+              <div class="block-head">
+                <h3 class="section-heading" style="font-size:1.12rem;">Descàrregues recents</h3>
+              </div>
+              <div id="ytdlpJobsList" class="ytdlp-jobs-list">
+                <p style="margin:0;color:var(--text-muted);font-size:13px;">Encara no hi ha cap descàrrega en aquesta sessió.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Persistent Transport & Dual-Stem Mixer Dock -->
+    <footer class="transport-dock" aria-label="Reproductor i mesclador de veus">
+      <div class="dock-track">
+        <div class="dock-cover" id="dockCover"></div>
+        <div class="dock-meta">
+          <div class="dock-title" id="dockTitle">Cap cançó seleccionada</div>
+          <div class="dock-artist" id="dockArtist">Tria una pista a la biblioteca</div>
+        </div>
+      </div>
+
+      <div class="dock-center">
+        <div class="playback-buttons">
+          <button class="skip-btn" id="rewindBtn" title="Enrere 5s (←)" aria-label="Enrere 5 segons"></button>
+          <button class="play-btn" id="playPauseBtn" title="Reproduir / Pausar (Espai)" aria-label="Reproduir"></button>
+          <button class="skip-btn" id="forwardBtn" title="Endavant 5s (→)" aria-label="Endavant 5 segons"></button>
+        </div>
+        <div class="seek-row">
+          <span class="time-label" id="currentTimeLabel">0:00</span>
+          <input type="range" id="seekSlider" class="seek-slider" min="0" max="100" step="0.1" value="0" aria-label="Progrés de la cançó" />
+          <span class="time-label end" id="durationLabel">0:00</span>
+        </div>
+      </div>
+
+      <div class="dock-mixer">
+        <div class="vocal-fader-group">
+          <button class="vocal-toggle muted" id="vocalMuteBtn" title="Silenciar / Activar veu (V)" aria-label="Silenciar o activar la veu"></button>
+          <div class="fader-stack">
+            <div class="fader-label-row">
+              <span>Veu</span>
+              <span class="mono" id="vocalPctLabel">0%</span>
+            </div>
+            <input type="range" id="vocalSlider" min="0" max="100" step="1" value="0" aria-label="Volum de la veu" />
+          </div>
+        </div>
+
+        <div class="pitch-control" title="Canviar el to en semitons">
+          <button class="pitch-btn" id="pitchDownBtn" aria-label="Baixar un semitò"></button>
+          <span class="pitch-val" id="pitchVal">0 st</span>
+          <button class="pitch-btn" id="pitchUpBtn" aria-label="Pujar un semitò"></button>
+        </div>
+
+        <select id="speedSelect" class="speed-select" aria-label="Velocitat de reproducció">
+          <option value="0.75">0.75x</option>
+          <option value="0.9">0.90x</option>
+          <option value="1" selected>1.00x</option>
+          <option value="1.1">1.10x</option>
+          <option value="1.25">1.25x</option>
+        </select>
+      </div>
+    </footer>
+  </div>
+
+  <input type="file" id="attachFileInput" accept=".mp3,.wav,.flac,.m4a,.ogg,.opus,.aac,.webm,.mp4,.mov,.mkv,audio/*,video/*" hidden />
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+"""Canta Manel backend package."""
