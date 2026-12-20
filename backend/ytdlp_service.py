@@ -139,7 +139,7 @@ def install_or_update_ytdlp() -> dict[str, Any]:
     try:
         before = get_ytdlp_status()
         if importlib.util.find_spec("pip") is not None:
-            cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"]
+            cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp[default,deno]"]
         else:
             uv_bin = shutil.which("uv")
             if not uv_bin:
@@ -149,7 +149,7 @@ def install_or_update_ytdlp() -> dict[str, Any]:
                         break
             if not uv_bin:
                 raise RuntimeError("No s'ha trobat ni pip ni uv per instal·lar yt-dlp.")
-            cmd = [uv_bin, "pip", "install", "--python", sys.executable, "--upgrade", "yt-dlp"]
+            cmd = [uv_bin, "pip", "install", "--python", sys.executable, "--upgrade", "yt-dlp[default,deno]"]
         res = subprocess.run(
             cmd,
             capture_output=True,
@@ -619,6 +619,8 @@ class YtdlpJobManager:
             ret = proc.wait()
             if ret != 0:
                 err_msg = last_lines[-1] if last_lines else f"yt-dlp ha sortit amb codi {ret}."
+                if "403" in err_msg:
+                    err_msg = f"{err_msg} (Prova de fer clic a 'Actualitzar yt-dlp' o triar un altre resultat)"
                 self._update(job_id, status="error", progress=0, stage="Error", error=err_msg[:350])
                 return
 

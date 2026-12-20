@@ -33,7 +33,7 @@ fi
 .venv/bin/python -m pip install --upgrade pip wheel setuptools
 .venv/bin/pip install -r requirements.txt
 .venv/bin/pip install --no-deps "audio-separator>=0.45"
-.venv/bin/pip install --upgrade yt-dlp imageio-ffmpeg
+.venv/bin/pip install --upgrade "yt-dlp[default,deno]" imageio-ffmpeg
 
 # Provide .venv/bin/ffmpeg automatically if system ffmpeg isn't installed
 if ! command -v ffmpeg >/dev/null 2>&1; then

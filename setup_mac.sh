@@ -75,7 +75,7 @@ fi
 echo "[4/5] Instal·lant la IA de separació de veus i ffmpeg (triga una mica)..."
 "$UV_BIN" pip install --python .venv/bin/python -r requirements.txt
 "$UV_BIN" pip install --python .venv/bin/python --no-deps "audio-separator>=0.45"
-"$UV_BIN" pip install --python .venv/bin/python --upgrade yt-dlp imageio-ffmpeg
+"$UV_BIN" pip install --python .venv/bin/python --upgrade "yt-dlp[default,deno]" imageio-ffmpeg
 
 # Si el Mac no té ffmpeg instal·lat al sistema, enllacem el que porta imageio-ffmpeg
 if ! command -v ffmpeg >/dev/null 2>&1; then
