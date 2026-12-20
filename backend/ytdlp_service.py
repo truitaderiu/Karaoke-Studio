@@ -180,6 +180,57 @@ def sanitize_filename(name: str) -> str:
     return cleaned[:160] or "download"
 
 
+def search_youtube(query: str, limit: int = 8) -> list[dict[str, Any]]:
+    """Search YouTube via yt-dlp flat-playlist (metadata only, no downloading)."""
+    q = (query or "").strip()
+    if not q:
+        return []
+    binary = find_ytdlp_bin()
+    if not binary:
+        raise RuntimeError("No s'ha trobat yt-dlp instal·lat. Instal·la'l primer amb el botó superior.")
+
+    limit = max(1, min(int(limit), 15))
+    cmd = [
+        binary,
+        "--flat-playlist",
+        "--dump-single-json",
+        "--no-warnings",
+        f"ytsearch{limit}:{q}",
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=25, check=False, env=_augmented_env())
+    if res.returncode != 0 or not res.stdout.strip():
+        err = (res.stderr or "").strip().splitlines()
+        raise RuntimeError(err[-1] if err else "No s'ha pogut fer la cerca a YouTube.")
+
+    data = json.loads(res.stdout)
+    results: list[dict[str, Any]] = []
+    for entry in data.get("entries") or []:
+        if not entry:
+            continue
+        vid_id = (entry.get("id") or "").strip()
+        url = (entry.get("url") or entry.get("webpage_url") or "").strip()
+        if url and not url.startswith("http"):
+            url = f"https://www.youtube.com/watch?v={vid_id or url}"
+        elif not url and vid_id:
+            url = f"https://www.youtube.com/watch?v={vid_id}"
+        if not url:
+            continue
+
+        thumbs = entry.get("thumbnails") or []
+        thumb = entry.get("thumbnail") or (thumbs[-1].get("url") if thumbs else None)
+        results.append(
+            {
+                "id": vid_id,
+                "title": (entry.get("title") or "Vídeo").strip(),
+                "channel": (entry.get("channel") or entry.get("uploader") or "").strip(),
+                "duration": float(entry.get("duration") or 0),
+                "url": url,
+                "thumbnail": thumb,
+            }
+        )
+    return results
+
+
 def probe_url(url: str) -> dict[str, Any]:
     """Inspect a public video/audio URL via yt-dlp --dump-single-json (no downloading)."""
     clean_url = _validate_url(url)

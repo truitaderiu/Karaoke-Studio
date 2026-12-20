@@ -147,6 +147,15 @@ exec "{VENV_PYTHON}" "{DESKTOP_SCRIPT}" >> "$HOME/Library/Logs/KaraokeStudio.log
     os.chmod(launcher, os.stat(launcher).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     print(f"BUILT: {APP_PATH}")
 
+    import sys
+
+    apps_target = Path("/Applications/Karaoke Studio.app")
+    if "--install-applications" in sys.argv or apps_target.exists():
+        if apps_target.exists():
+            shutil.rmtree(apps_target)
+        shutil.copytree(APP_PATH, apps_target)
+        print(f"INSTALLED: {apps_target}")
+
 
 if __name__ == "__main__":
     build_bundle()

@@ -244,28 +244,30 @@
 
             <div class="surface-block">
               <div class="block-head">
-                <h3 class="section-heading">Analitza qualsevol enllaç</h3>
+                <h3 class="section-heading">Cerca a YouTube o enganxa un enllaç</h3>
                 <p class="section-lead">
-                  Eina independent de la biblioteca karaoke. Detecta si el vídeo és una cançó i li posa automàticament les metadades i portada.
+                  Escriu el nom del vídeo o enganxa una URL directa. Si detecta que és una cançó, hi afegeix automàticament les metadades i portada.
                 </p>
               </div>
               <form class="universal-search-form" id="ytdlpProbeForm">
                 <div class="universal-input-wrap">
                   <span id="ytdlpLinkIcon"></span>
                   <input
-                    type="url"
+                    type="text"
                     id="ytdlpUrlInput"
                     class="universal-search-input"
-                    placeholder="https://..."
-                    aria-label="Enllaç del vídeo o àudio"
+                    placeholder="Cerca un vídeo a YouTube o enganxa https://..."
+                    aria-label="Cerca a YouTube o enllaç del vídeo"
                     required
                   />
                 </div>
                 <button type="submit" class="btn btn-primary btn-lg" id="ytdlpProbeBtn"></button>
               </form>
               <p class="drm-hint" id="ytdlpNote">
-                Utilitza aquesta eina només amb contingut propi o del qual tinguis drets o permís de descàrrega.
+                Eina independent de la biblioteca karaoke. Utilitza-la només amb contingut propi o del qual tinguis drets o permís de descàrrega.
               </p>
+
+              <div id="ytdlpSearchResults"></div>
 
               <div class="ytdlp-probe-card" id="ytdlpProbeCard" hidden>
                 <div class="ytdlp-probe-head">

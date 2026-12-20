@@ -106,6 +106,9 @@ export const api = {
 
   ytdlpStatus: () => request("/api/ytdlp/status"),
 
+  ytdlpSearch: (q, limit = 8) =>
+    request(`/api/ytdlp/search?q=${encodeURIComponent(q)}&limit=${encodeURIComponent(limit)}`),
+
   ytdlpCheckUpdate: () => request("/api/ytdlp/check-update"),
 
   ytdlpInstallOrUpdate: () =>

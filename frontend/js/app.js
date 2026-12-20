@@ -151,8 +151,8 @@ function hydrateStaticIcons() {
   $("navStage").querySelector(".nav-icon").innerHTML = Icons.lyrics(17);
   $("navGenerate").querySelector(".nav-icon").innerHTML = Icons.plus(17);
   $("navYtdlp").querySelector(".nav-icon").innerHTML = Icons.download(17);
-  $("ytdlpLinkIcon").innerHTML = Icons.link(16);
-  $("ytdlpProbeBtn").innerHTML = `${Icons.search(15)}<span>Analitzar</span>`;
+  $("ytdlpLinkIcon").innerHTML = Icons.search(16);
+  $("ytdlpProbeBtn").innerHTML = `${Icons.search(15)}<span>Cercar / Analitzar</span>`;
   $("ytdlpNote").insertAdjacentHTML("afterbegin", Icons.info(14));
   $("ytdlpPickFolderBtn").innerHTML = `${Icons.folder(14)}<span>Canviar</span>`;
   $("ytdlpDownloadBtn").innerHTML = `${Icons.download(15)}<span>Descarregar</span>`;
@@ -1341,10 +1341,7 @@ async function handleAppUpdateClick() {
   }
 }
 
-async function handleYtdlpProbe(e) {
-  e.preventDefault();
-  const url = $("ytdlpUrlInput").value.trim();
-  if (!url) return;
+async function probeAndDisplayYtdlpUrl(url) {
   const btn = $("ytdlpProbeBtn");
   btn.disabled = true;
   $("ytdlpProbeCard").hidden = true;
@@ -1372,8 +1369,66 @@ async function handleYtdlpProbe(e) {
     $("ytdlpMetaAlbum").value = suggested.album || "";
     $("ytdlpMetaYear").value = suggested.year || "";
     $("ytdlpProbeCard").hidden = false;
+    $("ytdlpProbeCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
   } catch (err) {
     showToast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleYtdlpProbe(e) {
+  e.preventDefault();
+  const input = $("ytdlpUrlInput").value.trim();
+  if (!input) return;
+
+  const resultsWrap = $("ytdlpSearchResults");
+  if (/^https?:\/\//i.test(input)) {
+    resultsWrap.innerHTML = "";
+    await probeAndDisplayYtdlpUrl(input);
+    return;
+  }
+
+  // Text query -> search YouTube via yt-dlp
+  const btn = $("ytdlpProbeBtn");
+  btn.disabled = true;
+  $("ytdlpProbeCard").hidden = true;
+  resultsWrap.innerHTML = `<p style="color:var(--text-secondary);margin:4px 0 0;">Cercant a YouTube…</p>`;
+  try {
+    const data = await api.ytdlpSearch(input, 8);
+    const items = data.results || [];
+    if (items.length === 0) {
+      resultsWrap.innerHTML = `<p style="color:var(--text-muted);margin:4px 0 0;">Cap resultat a YouTube per a "${escapeHtml(input)}".</p>`;
+      return;
+    }
+    resultsWrap.innerHTML = `<div class="search-results-list">
+      ${items
+        .map(
+          (r, idx) => `
+        <div class="result-row" style="grid-template-columns:68px minmax(0,1fr) auto auto;">
+          <div class="result-cover" style="width:68px;height:44px;">${r.thumbnail ? `<img src="${escapeHtml(r.thumbnail)}" alt="" />` : Icons.music(18)}</div>
+          <div class="result-info">
+            <div class="result-title">${escapeHtml(r.title)}</div>
+            <div class="result-sub">${escapeHtml(r.channel || "YouTube")}</div>
+          </div>
+          <div class="result-dur">${r.duration ? formatTimecode(r.duration) : ""}</div>
+          <button type="button" class="btn btn-secondary" data-yt-pick="${idx}">Seleccionar</button>
+        </div>`
+        )
+        .join("")}
+    </div>`;
+
+    resultsWrap.querySelectorAll("[data-yt-pick]").forEach((pickBtn) => {
+      pickBtn.addEventListener("click", async () => {
+        const chosen = items[parseInt(pickBtn.dataset.ytPick, 10)];
+        if (!chosen?.url) return;
+        $("ytdlpUrlInput").value = chosen.url;
+        resultsWrap.innerHTML = "";
+        await probeAndDisplayYtdlpUrl(chosen.url);
+      });
+    });
+  } catch (err) {
+    resultsWrap.innerHTML = `<p style="color:var(--status-error);margin:4px 0 0;">${escapeHtml(err.message)}</p>`;
   } finally {
     btn.disabled = false;
   }

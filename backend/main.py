@@ -65,6 +65,7 @@ from backend.ytdlp_service import (
     get_ytdlp_status,
     install_or_update_ytdlp,
     probe_url,
+    search_youtube,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -999,6 +1000,15 @@ async def app_update_apply() -> dict[str, Any]:
         return await asyncio.to_thread(apply_app_update)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/ytdlp/search")
+async def ytdlp_search(q: str = Query(..., min_length=1, max_length=200), limit: int = Query(8, ge=1, le=15)) -> dict[str, Any]:
+    try:
+        results = await asyncio.to_thread(search_youtube, q, limit)
+        return {"query": q, "results": results}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @app.post("/api/ytdlp/probe")
